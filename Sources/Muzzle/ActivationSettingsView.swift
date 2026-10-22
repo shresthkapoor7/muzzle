@@ -41,8 +41,7 @@ struct ActivationSettingsView: View {
             }
         }
         .padding(16)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .managementCard()
     }
 }
 

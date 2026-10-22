@@ -104,6 +104,7 @@ private struct ManagementView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 24)
         }
+        .background(ManagementBackground())
         .frame(minWidth: 460, minHeight: 460)
         .defaultFocus($isWebsiteFocused, true)
         .onAppear {
@@ -171,8 +172,7 @@ private struct ManagementView: View {
             }
         }
         .padding(16)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .managementCard()
     }
 
     private func saveWebsite() {
@@ -203,8 +203,7 @@ private struct ManagementView: View {
             pokeKeyDisclosure.configurationChanged(isConfigured: configured)
         }
         .padding(16)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .managementCard()
     }
 
     private var pokeAPIKeyControls: some View {
@@ -282,8 +281,7 @@ private struct ManagementView: View {
                 .disabled(blocker.isApplying)
         }
         .padding(16)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .managementCard()
     }
 
     private var setupPanel: some View {
@@ -381,8 +379,7 @@ private struct ManagementView: View {
                 .foregroundStyle(.secondary)
         }
         .padding(16)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .managementCard()
     }
 
     private func formLabel(_ title: String) -> some View {
@@ -409,8 +406,7 @@ private struct ManagementView: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, minHeight: 150)
-                .background(Color(nsColor: .controlBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .managementCard()
             } else {
                 List {
                     ForEach(blocker.blockedDomains, id: \.self) { domain in
@@ -426,7 +422,9 @@ private struct ManagementView: View {
                     }
                 }
                 .listStyle(.inset)
+                .scrollContentBackground(.hidden)
                 .frame(minHeight: 170)
+                .managementCard()
             }
         }
     }
