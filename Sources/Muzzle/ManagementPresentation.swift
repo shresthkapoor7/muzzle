@@ -1,3 +1,5 @@
+import MuzzleService
+
 /// Presentation state independent of AppKit's window server, also usable in CI.
 struct PokeKeyDisclosureState {
     private var userChoice: Bool?
@@ -20,11 +22,16 @@ struct PokeKeyDisclosureState {
 }
 
 struct StatusMenuPresentation {
+    let showsMuseHelp: Bool
+    let showsPokeCodes: Bool
     let showsQuit: Bool
     let serviceStatusTitle: String?
 
-    init(usesPrivilegedService: Bool, serviceConnected: Bool, canQuit: Bool) {
+    init(usesPrivilegedService: Bool, serviceConnected: Bool, canQuit: Bool,
+         approver: Approver = .poke, isDebugMode: Bool = false) {
         showsQuit = canQuit
+        showsMuseHelp = !canQuit && !isDebugMode && approver == .muse
+        showsPokeCodes = !canQuit && !isDebugMode && approver == .poke
         serviceStatusTitle = usesPrivilegedService
             ? (serviceConnected ? "Blocking service: running" : "Blocking service: unavailable")
             : nil
