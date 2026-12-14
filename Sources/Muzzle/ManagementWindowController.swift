@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import MuzzleService
 
 @MainActor
 final class ManagementWindowController: NSWindowController {
@@ -60,6 +61,7 @@ private struct ManagementView: View {
     let onTestPoke: (@escaping (Result<Void, Error>) -> Void) -> Void
     let onRetrySystemUpdate: () -> Void
     let onInstallService: () -> Void
+    @AppStorage(ApproverPreference.key) private var approverPreference = ApproverPreference.poke
     @StateObject private var savedWebsites = SavedWebsites()
     @State private var savedWebsiteInput = ""
     @State private var savedWebsitesExpanded = false
@@ -85,6 +87,7 @@ private struct ManagementView: View {
                     }
                     if !isDebugMode {
                         pokeAPIKeyPanel
+                        MuseSettingsView(blocker: blocker, preference: $approverPreference)
                     }
                     ActivationSettingsView()
                     savedWebsitesPanel
@@ -189,7 +192,7 @@ private struct ManagementView: View {
                 pokeKeyDisclosure.toggle(isConfigured: pokeAPIKeyStore.isConfigured)
             }) {
                 Label(
-                    pokeAPIKeyStore.isConfigured ? "Saved in Keychain" : "Required for untimed locks",
+                    pokeAPIKeyStore.isConfigured ? "Saved in Keychain" : approverPreference == .muse ? "Not used while Muse decides" : "Required for untimed locks",
                     systemImage: pokeAPIKeyStore.isConfigured ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                 )
                 .foregroundStyle(pokeAPIKeyStore.isConfigured ? .green : .orange)
@@ -364,7 +367,11 @@ private struct ManagementView: View {
                     isDebugMode
                         ? "Debug mode blocks websites with separate local rules and never notifies Poke."
                         : blockMode == .timed
-                        ? "Timed sessions do not notify Poke. Bypasses temporarily restore access."
+                        ? "Timed sessions end on their own. Bypasses temporarily restore access."
+                        : approverPreference == .muse
+                        ? (blocker.isMuseLinked
+                            ? "Only Muse can end this session. Bypasses temporarily restore access."
+                            : "Link Muse above before starting an untimed lock.")
                         : pokeAPIKeyStore.isConfigured
                         ? "Muzzle asks for an optional Poke note after locking. Bypasses temporarily restore access."
                         : "Save a Poke API key above before starting an untimed lock."
@@ -454,6 +461,8 @@ private struct ManagementView: View {
                     .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 Text(isDebugMode
                     ? "Debug mode protection can be ended at any time."
+                    : blocker.sessionApprover == .muse && !blocker.blockedDomains.isEmpty
+                    ? "Muse decides when this protection ends."
                     : "The session key is required to end protection or remove sites.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -465,7 +474,7 @@ private struct ManagementView: View {
     private func addDomain() {
         let wasInactive = blocker.blockedDomains.isEmpty
         guard !wasInactive || blockMode == .untilEnded || timedMinutes != nil else { return }
-        guard isDebugMode || !wasInactive || blockMode != .untilEnded || pokeAPIKeyStore.isConfigured else {
+        guard isDebugMode || !wasInactive || blockMode != .untilEnded || isApproverReady else {
             pokeAPIKeyError = "Save a Poke API key before starting an untimed lock, so Muzzle can send the unlock key to Poke."
             return
         }
@@ -475,7 +484,8 @@ private struct ManagementView: View {
         let isUntimed = blockMode == .untilEnded
         Task { @MainActor in
             let inputs = (wasInactive ? savedWebsites.domains : []) + (domain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [domain])
-            await blocker.addWebsites(inputs, timedDurationMinutes: minutes, allowedBypasses: limit)
+            await blocker.addWebsites(inputs, timedDurationMinutes: minutes, allowedBypasses: limit,
+                                      approver: approverPreference.sessionApprover(isMuseLinked: blocker.isMuseLinked))
             if wasInactive, !blocker.blockedDomains.isEmpty {
                 if isUntimed {
                     onProtectionStarted()
@@ -494,6 +504,8 @@ private struct ManagementView: View {
     private var protectionAccessibilityLabel: String {
         isDebugMode
             ? "Protected in debug mode. End protection at any time."
+            : blocker.sessionApprover == .muse
+            ? "Protected until Muse ends the session or its time is up"
             : "Protected until the session unlock key is used"
     }
 
@@ -502,7 +514,11 @@ private struct ManagementView: View {
             || blocker.isApplying
             || (blocker.usesPrivilegedService && !blocker.serviceConnected)
             || (blocker.blockedDomains.isEmpty && blockMode == .timed && timedMinutes == nil)
-            || (blocker.blockedDomains.isEmpty && blockMode == .untilEnded && !isDebugMode && !pokeAPIKeyStore.isConfigured)
+            || (blocker.blockedDomains.isEmpty && blockMode == .untilEnded && !isDebugMode && !isApproverReady)
+    }
+
+    private var isApproverReady: Bool {
+        approverPreference.isReady(isMuseLinked: blocker.isMuseLinked, isPokeConfigured: pokeAPIKeyStore.isConfigured)
     }
 
     private var isEditingPokeAPIKeyDisabled: Bool {
