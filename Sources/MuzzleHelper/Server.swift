@@ -10,6 +10,9 @@ final class ServiceServer: @unchecked Sendable {
     private let clients = DispatchSemaphore(value: 8)
     private var lastRestorationNotice: String?
     private var restoringSessionID: UUID?
+    private var museTimer: DispatchSourceTimer?
+    private var isSyncingMuse = false
+    private var museNeedsSync = true
 
     init() throws {
         try RootFiles.check(ServicePaths.directory, directory: true)
@@ -50,6 +53,11 @@ final class ServiceServer: @unchecked Sendable {
         timer.setEventHandler { [weak self] in self?.tickAndNotify() }
         timer.resume()
         self.timer = timer
+        let museTimer = DispatchSource.makeTimerSource(queue: queue)
+        museTimer.schedule(deadline: .now(), repeating: 15)
+        museTimer.setEventHandler { [weak self] in self?.syncMuse() }
+        museTimer.resume()
+        self.museTimer = museTimer
         while true {
             clients.wait()
             let fd = accept(listener, nil, nil)
@@ -66,7 +74,13 @@ final class ServiceServer: @unchecked Sendable {
                     queue.async { [self] in
                         do {
                             tickAndNotify()
-                            if let delivery = try engine.handle(request.command) {
+                            let delivery = try engine.handle(request.command)
+                            if case .pairMuse(let code) = request.command {
+                                pairMuse(code: try MuseLink.pairingCode(code), fd: fd)
+                                return
+                            }
+                            if case .status = request.command {} else { museNeedsSync = true; syncMuse() }
+                            if let delivery {
                                 deliver(delivery) { [self] result in
                                     queue.async { [self] in
                                         do {
@@ -88,6 +102,45 @@ final class ServiceServer: @unchecked Sendable {
         DispatchQueue.global().async { [self] in
             defer { Darwin.close(fd); clients.signal() }
             try? SocketTransport.write(response, to: fd)
+        }
+    }
+
+    private func pairMuse(code: String, fd: Int32) {
+        MuseRelay.pair(code: code) { [self] result in
+            queue.async { [self] in
+                do {
+                    try engine.linkMuse(token: try result.get())
+                    museNeedsSync = true
+                    reply(ServiceResponse(snapshot: engine.snapshot()), fd: fd)
+                } catch { reply(ServiceResponse(snapshot: engine.snapshot(), error: error.localizedDescription), fd: fd) }
+            }
+        }
+    }
+
+    /// Runs on the policy queue, with networking outside it. A failure only delays
+    /// approvals: rules and deadlines never wait for the relay.
+    private func syncMuse() {
+        guard !isSyncingMuse, let (token, report) = engine.museReport() else { return }
+        // While idle, report once that the session ended and then stay quiet.
+        guard report.session != nil || museNeedsSync else { return }
+        isSyncingMuse = true
+        // An active session always owes one more report, including after it expires.
+        museNeedsSync = report.session != nil
+        MuseRelay.sync(token: token, report: report) { [self] result in
+            queue.async { [self] in
+                isSyncingMuse = false
+                do {
+                    let approvals = try result.get()
+                    engine.museError = nil
+                    guard !approvals.isEmpty else { return }
+                    // The next scheduled check-in confirms these to the relay.
+                    museNeedsSync = true
+                    try engine.applyMuseApprovals(approvals)
+                } catch {
+                    museNeedsSync = true
+                    engine.museError = error.localizedDescription
+                }
+            }
         }
     }
 
