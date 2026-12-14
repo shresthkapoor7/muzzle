@@ -44,6 +44,10 @@ final class BlockerController: ObservableObject {
     private var servicePollInFlight = false
     private var serviceEnforced = false
     @Published private(set) var serviceConnected = false
+    @Published private(set) var isMuseLinked = false
+    @Published private(set) var museError: String?
+    /// Who decides for the active session, as saved by the service.
+    @Published private(set) var sessionApprover = Approver.poke
     let usesPrivilegedService: Bool
     private var needsExpiredSessionCleanup = false
     private var pendingSystemUpdate: PendingSystemUpdate?
@@ -144,12 +148,12 @@ final class BlockerController: ObservableObject {
     }
 
     /// Validate the entire selection before starting; stop on an application failure.
-    func addWebsites(_ inputs: [String], timedDurationMinutes: Int?, allowedBypasses: Int) async {
+    func addWebsites(_ inputs: [String], timedDurationMinutes: Int?, allowedBypasses: Int, approver: Approver = .poke) async {
         do {
             let domains = try Array(Set(inputs.map { try DomainValidator.normalizedDomain(from: $0) })).sorted()
             clearError()
             for domain in domains where !blockedDomains.contains(domain) {
-                await add(domain, timedDurationMinutes: timedDurationMinutes, allowedBypasses: allowedBypasses)
+                await add(domain, timedDurationMinutes: timedDurationMinutes, allowedBypasses: allowedBypasses, approver: approver)
                 if lastErrorMessage != nil { return }
             }
         } catch { present(error: error) }
@@ -158,12 +162,13 @@ final class BlockerController: ObservableObject {
     func add(
         _ rawValue: String,
         timedDurationMinutes: Int? = nil,
-        allowedBypasses: Int = 1
+        allowedBypasses: Int = 1,
+        approver: Approver = .poke
     ) async {
         if usesPrivilegedService {
             do {
                 let domain = try DomainValidator.normalizedDomain(from: rawValue)
-                try await serviceCommand(.add(domain: domain, minutes: timedDurationMinutes, allowance: allowedBypasses))
+                try await serviceCommand(.add(domain: domain, minutes: timedDurationMinutes, allowance: allowedBypasses, approver: approver))
             } catch { present(error: error) }
             return
         }
@@ -811,6 +816,9 @@ final class BlockerController: ObservableObject {
             allowance?.remaining = snapshot.remaining
         } else { allowance = nil }
         serviceEnforced = snapshot.isEnforced
+        isMuseLinked = snapshot.isMuseLinked
+        museError = snapshot.museError
+        sessionApprover = snapshot.approver
         lastErrorMessage = response.error ?? snapshot.error
         updateTimerProgress()
         refreshStatus()
