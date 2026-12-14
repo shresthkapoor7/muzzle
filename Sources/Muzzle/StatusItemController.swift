@@ -11,6 +11,7 @@ final class StatusItemController: NSObject {
     private let onRequestBypass: () -> Void
     private let onRedeemBypass: () -> Void
     private let onRetrySystemUpdate: () -> Void
+    private let onAskMuse: () -> Void
     private let onQuit: () -> Void
     private let onCheckForUpdates: () -> Void
     private let onControlClick: () -> Void
@@ -30,6 +31,7 @@ final class StatusItemController: NSObject {
         onRequestBypass: @escaping () -> Void,
         onRedeemBypass: @escaping () -> Void,
         onRetrySystemUpdate: @escaping () -> Void,
+        onAskMuse: @escaping () -> Void,
         onQuit: @escaping () -> Void,
         onCheckForUpdates: @escaping () -> Void,
         controlClickEnabled: @escaping () -> Bool = { false },
@@ -43,6 +45,7 @@ final class StatusItemController: NSObject {
         self.onRequestBypass = onRequestBypass
         self.onRedeemBypass = onRedeemBypass
         self.onRetrySystemUpdate = onRetrySystemUpdate
+        self.onAskMuse = onAskMuse
         self.onQuit = onQuit
         self.onCheckForUpdates = onCheckForUpdates
         self.controlClickEnabled = controlClickEnabled
@@ -88,7 +91,8 @@ final class StatusItemController: NSObject {
         let menu = NSMenu()
         menu.delegate = menuActivation
         let presentation = StatusMenuPresentation(usesPrivilegedService: blocker.usesPrivilegedService,
-                                                  serviceConnected: blocker.serviceConnected, canQuit: blocker.canQuit)
+                                                  serviceConnected: blocker.serviceConnected, canQuit: blocker.canQuit,
+                                                  approver: blocker.sessionApprover, isDebugMode: isDebugMode)
 
         let title = NSMenuItem(title: isDebugMode ? "Muzzle (Debug Mode)" : "Muzzle", action: nil, keyEquivalent: "")
         title.isEnabled = false
@@ -114,7 +118,11 @@ final class StatusItemController: NSObject {
             menu.addItem(.separator())
             menu.addItem(makeItem("Quit Muzzle", action: #selector(quit)))
         } else {
-            if !isDebugMode {
+            if presentation.showsMuseHelp {
+                menu.addItem(.separator())
+                menu.addItem(makeItem("Ask Muse for access…", action: #selector(askMuse)))
+            }
+            if presentation.showsPokeCodes {
                 menu.addItem(.separator())
                 menu.addItem(makeItem("Request extra bypass from Poke…", action: #selector(requestBypass)))
                 menu.addItem(makeItem("Enter bypass approval code…", action: #selector(redeemBypass)))
@@ -123,7 +131,7 @@ final class StatusItemController: NSObject {
                 menu.addItem(.separator())
                 menu.addItem(makeItem("Bypass… (\(blocker.remainingBypasses) left)", action: #selector(bypass)))
             }
-            if isDebugMode || !blocker.isTimedSession {
+            if isDebugMode || (presentation.showsPokeCodes && !blocker.isTimedSession) {
                 menu.addItem(.separator())
                 let endSessionTitle = isDebugMode ? "End protection" : "End protection with key…"
                 menu.addItem(makeItem(endSessionTitle, action: #selector(endSession)))
@@ -152,6 +160,7 @@ final class StatusItemController: NSObject {
     @objc private func requestBypass() { onRequestBypass() }
     @objc private func redeemBypass() { onRedeemBypass() }
     @objc private func retrySystemUpdate() { onRetrySystemUpdate() }
+    @objc private func askMuse() { onAskMuse() }
     @objc private func quit() { onQuit() }
     @objc private func checkForUpdates() { onCheckForUpdates() }
 }

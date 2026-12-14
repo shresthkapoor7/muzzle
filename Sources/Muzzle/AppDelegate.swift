@@ -59,7 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if blocker.needsSystemReconciliation {
                     try await blocker.reconcileSystemState()
                 }
-                if !isDebugMode, !blocker.blockedDomains.isEmpty, !blocker.isTimedSession, !blocker.isBypassActive {
+                if !isDebugMode, !blocker.blockedDomains.isEmpty, !blocker.isTimedSession, !blocker.isBypassActive,
+                   blocker.sessionApprover == .poke {
                     requestWorkContextForPokeDelivery()
                 }
             } catch { blocker.present(error: error) }
@@ -77,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onRequestBypass: { [weak self] in self?.requestExtraBypass() },
             onRedeemBypass: { [weak self] in self?.redeemExtraBypass() },
             onRetrySystemUpdate: { [weak self] in self?.retrySystemUpdate() },
+            onAskMuse: { [weak self] in self?.showMuseHelp() },
             onQuit: { [weak self] in self?.quitWhenInactive() },
             onCheckForUpdates: { [weak self] in self?.checkForUpdates(manual: true) },
             controlClickEnabled: { ActivationPreferences.shared.settings.controlClickEnabled },
@@ -163,17 +165,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             let websites = SavedWebsites().domains
+            let preference = ApproverPreference.current
             guard !websites.isEmpty, session.isValid,
-                  isDebugMode || session.timed || pokeAPIKeyStore.isConfigured else {
+                  isDebugMode || session.timed || preference.isReady(
+                    isMuseLinked: blocker.isMuseLinked, isPokeConfigured: pokeAPIKeyStore.isConfigured) else {
                 showManagementWindow()
                 let alert = NSAlert()
                 alert.messageText = "Finish setting up your shortcut"
-                alert.informativeText = "Save at least one website and a valid session duration. Indefinite sessions need a Poke API key."
+                alert.informativeText = "Save at least one website and a valid session duration. Indefinite sessions need Poke or Muse set up."
                 alert.runModal()
                 return
             }
             await blocker.addWebsites(websites, timedDurationMinutes: session.timed ? session.duration : nil,
-                                      allowedBypasses: session.bypasses)
+                                      allowedBypasses: session.bypasses,
+                                      approver: preference.sessionApprover(isMuseLinked: blocker.isMuseLinked))
             if !blocker.blockedDomains.isEmpty, !session.timed { startProtectionSession(promptOnly: true) }
             if blocker.lastErrorMessage != nil { showManagementWindow() }
         }
@@ -218,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startProtectionSession(promptOnly: Bool = false) {
         bypassRequest = nil
         guard !isDebugMode else { return }
-        guard pokeAPIKeyStore.isConfigured else {
+        guard blocker.sessionApprover == .muse || pokeAPIKeyStore.isConfigured else {
             blocker.present(error: PokeClient.PokeError.missingAPIKey)
             return
         }
@@ -384,8 +389,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.runModal()
     }
 
+    private func showMuseHelp() {
+        let alert = NSAlert()
+        alert.icon = MuzzleIcon.alertImage()
+        alert.messageText = "Ask Muse for access"
+        let limits = blocker.isTimedSession
+            ? "Muse can approve an extra bypass. This timed session ends on its own."
+            : "Muse can approve an extra bypass or end the session."
+        let connection = blocker.museError.map { "\n\nMuzzle can’t check for approvals right now: \($0)" } ?? ""
+        alert.informativeText = "Open your Muse chat and explain why you need access. \(limits) There’s no code to enter: Muzzle applies the decision within about 15 seconds." + connection
+        alert.runModal()
+    }
+
     private func sendBypassToPoke(minutes: Int) {
-        guard !isDebugMode else { return }
+        guard !isDebugMode, blocker.sessionApprover == .poke else { return }
         pokeClient.sendBypass(minutes: minutes) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self, case let .failure(error) = result else { return }
@@ -400,7 +417,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.icon = MuzzleIcon.alertImage()
         alert.messageText = "What are you working on?"
-        alert.informativeText = "Optional — Muzzle will include this with the session key sent to Poke."
+        alert.informativeText = blocker.sessionApprover == .muse
+            ? "Optional — Muse sees this when you ask for access."
+            : "Optional — Muzzle will include this with the session key sent to Poke."
         alert.alertStyle = .informational
         alert.addButton(withTitle: "Continue")
 
@@ -419,7 +438,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let complete: () -> Void = { [weak self] in
             let workingOn = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             self?.workContextAlert = nil
-            self?.deliverUnlockKeyToPoke(workingOn: workingOn.isEmpty ? nil : workingOn)
+            guard let self else { return }
+            if self.blocker.sessionApprover == .muse {
+                if !workingOn.isEmpty { self.performServiceDelivery(.setWorkContext(workingOn)) }
+            } else {
+                self.deliverUnlockKeyToPoke(workingOn: workingOn.isEmpty ? nil : workingOn)
+            }
         }
 
         if promptOnly {
