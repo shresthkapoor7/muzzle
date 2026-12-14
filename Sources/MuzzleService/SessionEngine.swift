@@ -4,6 +4,7 @@ import Foundation
 public struct ProtectedState: Codable {
     var session: ProtectedSession?
     var needsApply = false
+    var museToken: String?
     public init() {}
 }
 
@@ -25,6 +26,11 @@ struct ProtectedSession: Codable {
     var extraDelivered = false
     var extraAttempts = 0
     var pokeToken: String?
+    // Optional so sessions saved by earlier versions still load.
+    var approver: Approver?
+    var workingOn: String?
+    var bypassHistory: [Date]?
+    var appliedApprovals: [String]?
 }
 
 public struct PokeDelivery: Sendable {
@@ -41,6 +47,8 @@ public final class SessionEngine {
     private let makeCode: () -> String
     private var appliedDomains: [String]?
     private var lastError: String?
+    /// Reaching Muse never affects enforcement, so this stays separate from lastError.
+    public var museError: String?
 
     public init(state: ProtectedState = ProtectedState(), persist: @escaping (ProtectedState) throws -> Void,
                 apply: @escaping ([String]) throws -> Void,
@@ -64,7 +72,10 @@ public final class SessionEngine {
             result.dailyLimit = session.dailyLimit
             result.renewsAt = session.renewsAt
             result.isEnforced = appliedDomains == session.domains
+            result.approver = session.approver ?? .poke
         }
+        result.isMuseLinked = state.museToken != nil
+        result.museError = museError
         result.error = lastError
         return result
     }
@@ -126,7 +137,7 @@ public final class SessionEngine {
         switch command {
         case .status: return nil
         case .retry: tick(now: now, force: true); return nil
-        case let .add(rawDomain, minutes, limit):
+        case let .add(rawDomain, minutes, limit, approver):
             let domain = try ServiceValidation.domain(rawDomain)
             var updated = state
             if var session = updated.session {
@@ -135,10 +146,11 @@ public final class SessionEngine {
                 updated.session = session
             } else {
                 guard (0...3).contains(limit) else { throw ServiceFailure("Choose 0–3 bypasses.") }
+                guard approver == .poke || state.museToken != nil else { throw ServiceFailure("Link Muse before starting this session.") }
                 let duration = try minutes.map(ServiceValidation.seconds)
                 updated.session = ProtectedSession(domains: [domain], startedAt: now,
                     endsAt: duration.map { now.addingTimeInterval($0) }, remaining: limit, dailyLimit: limit,
-                    renewsAt: now.addingTimeInterval(86400), unlockCode: makeCode())
+                    renewsAt: now.addingTimeInterval(86400), unlockCode: makeCode(), approver: approver)
             }
             try commit(updated, applyRules: true, now: now)
         case .bypass(let minutes):
@@ -147,6 +159,7 @@ public final class SessionEngine {
             guard session.remaining > 0 else { throw ServiceFailure("No bypasses remain.") }
             let duration = try ServiceValidation.seconds(minutes)
             session.remaining -= 1
+            session.bypassHistory = Array(((session.bypassHistory ?? []) + [now]).suffix(20))
             session.bypassStartedAt = now
             session.bypassEndsAt = min(now.addingTimeInterval(duration), session.endsAt ?? .distantFuture)
             var updated = state; updated.session = session
@@ -154,6 +167,7 @@ public final class SessionEngine {
         case .end(let code):
             guard var session = state.session else { return nil }
             guard session.endsAt == nil else { throw ServiceFailure("Timed protection ends at its saved deadline.") }
+            try requirePoke(session)
             if let retry = session.unlockRetryAt, now < retry { throw ServiceFailure("Too many incorrect keys. Try again in 15 minutes.") }
             if session.unlockRetryAt != nil { session.unlockFailures = 0; session.unlockRetryAt = nil }
             guard code == session.unlockCode else {
@@ -167,6 +181,7 @@ public final class SessionEngine {
             try commit(updated, applyRules: true, now: now)
         case let .deliverKey(token, context):
             guard var session = state.session, session.endsAt == nil else { throw ServiceFailure("No untimed session is active.") }
+            try requirePoke(session)
             try validateToken(token)
             guard (context?.utf8.count ?? 0) <= 500 else { throw ServiceFailure("Work context is too long.") }
             session.pokeToken = token
@@ -177,6 +192,7 @@ public final class SessionEngine {
             return PokeDelivery(sessionID: session.id, token: token, payload: payload, approvalCode: nil)
         case .requestExtra(let token):
             guard var session = state.session else { throw ServiceFailure("No protection session is active.") }
+            try requirePoke(session)
             guard session.remaining < 3 else { throw ServiceFailure("Three bypasses are already available.") }
             try validateToken(token)
             session.extraCode = makeCode()
@@ -206,8 +222,76 @@ public final class SessionEngine {
             session.extraDelivered = false
             var updated = state; updated.session = session
             try commit(updated, applyRules: false, now: now)
+        case .setWorkContext(let context):
+            guard var session = state.session else { throw ServiceFailure("No protection session is active.") }
+            guard context.utf8.count <= 500 else { throw ServiceFailure("Work context is too long.") }
+            session.workingOn = context.isEmpty ? nil : context
+            var updated = state; updated.session = session
+            try commit(updated, applyRules: false, now: now)
+        case .pairMuse:
+            // The server exchanges the code with the relay, then calls linkMuse.
+            try requireNoSessionForMuse()
+        case .unlinkMuse:
+            try requireNoSessionForMuse()
+            var updated = state; updated.museToken = nil
+            try commit(updated, applyRules: false, now: now)
+            museError = nil
         }
         return nil
+    }
+
+    /// The link is fixed during a session, so a more agreeable Muse cannot replace it.
+    public func linkMuse(token: String, now: Date = Date()) throws {
+        try requireNoSessionForMuse()
+        guard !token.isEmpty, token.utf8.count <= 512, token.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            throw ServiceFailure("Muse pairing returned an invalid response.")
+        }
+        var updated = state; updated.museToken = token
+        try commit(updated, applyRules: false, now: now)
+        museError = nil
+    }
+
+    /// Nil while unlinked or while Poke, not Muse, decides for the active session.
+    public func museReport() -> (token: String, report: MuseReport)? {
+        guard let token = state.museToken else { return nil }
+        guard let session = state.session else { return (token, MuseReport(session: nil, applied: [])) }
+        guard session.approver == .muse else { return nil }
+        return (token, MuseReport(session: MuseReport.Session(
+            id: session.id.uuidString.lowercased(), kind: session.endsAt == nil ? "untimed" : "timed",
+            startedAt: session.startedAt, endsAt: session.endsAt, bypassEndsAt: session.bypassEndsAt,
+            bypassesRemaining: session.remaining, bypassesPerDay: session.dailyLimit,
+            bypassesRenewAt: session.renewsAt, bypassHistory: session.bypassHistory ?? [],
+            workingOn: session.workingOn), applied: session.appliedApprovals ?? []))
+    }
+
+    /// The relay repeats approvals until they are reported as applied, so each
+    /// identifier is saved together with its effect and only ever counts once.
+    public func applyMuseApprovals(_ approvals: [MuseApproval], now: Date = Date()) throws {
+        tick(now: now)
+        for approval in approvals {
+            guard var session = state.session, session.approver == .muse,
+                  approval.sessionID.lowercased() == session.id.uuidString.lowercased(),
+                  !(session.appliedApprovals ?? []).contains(approval.id) else { continue }
+            var updated = state
+            if approval.action == "end_session", session.endsAt == nil {
+                updated.session = nil
+                try commit(updated, applyRules: true, now: now)
+                return
+            }
+            if approval.action == "extra_bypass" { session.remaining = min(session.remaining + 1, 3) }
+            // Confirm refused and unknown actions too, or they would repeat forever.
+            session.appliedApprovals = Array(((session.appliedApprovals ?? []) + [approval.id]).suffix(20))
+            updated.session = session
+            try commit(updated, applyRules: false, now: now)
+        }
+    }
+
+    private func requireNoSessionForMuse() throws {
+        guard state.session == nil else { throw ServiceFailure("The Muse link cannot change during a session.") }
+    }
+
+    private func requirePoke(_ session: ProtectedSession) throws {
+        guard session.approver != .muse else { throw ServiceFailure("Muse decides for this session. Ask Muse instead.") }
     }
 
     public func confirmDelivery(_ delivery: PokeDelivery, now: Date = Date()) throws {
