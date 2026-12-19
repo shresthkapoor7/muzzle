@@ -72,6 +72,7 @@ private struct ManagementView: View {
     @State private var allowedBypasses = 1
     @State private var pokeAPIKeyInput = ""
     @State private var pokeAPIKeyError: String?
+    @State private var startRequirement: String?
     @State private var isTestingPoke = false
     @State private var didSendPokeTest = false
     @State private var pokeKeyDisclosure = PokeKeyDisclosureState()
@@ -127,6 +128,17 @@ private struct ManagementView: View {
             Button("OK", role: .cancel) { blocker.clearError() }
         } message: {
             Text(blocker.lastErrorMessage ?? "Unknown error")
+        }
+        .alert(
+            "Finish setup to start an untimed lock",
+            isPresented: Binding(
+                get: { startRequirement != nil },
+                set: { if !$0 { startRequirement = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) { startRequirement = nil }
+        } message: {
+            Text(startRequirement ?? "")
         }
         .alert(
             "Couldn’t update Poke API key",
@@ -475,7 +487,9 @@ private struct ManagementView: View {
         let wasInactive = blocker.blockedDomains.isEmpty
         guard !wasInactive || blockMode == .untilEnded || timedMinutes != nil else { return }
         guard isDebugMode || !wasInactive || blockMode != .untilEnded || isApproverReady else {
-            pokeAPIKeyError = "Save a Poke API key before starting an untimed lock, so Muzzle can send the unlock key to Poke."
+            startRequirement = approverPreference == .muse
+                ? "Link Muse in the Muse section before starting an untimed lock, so Muse can end it."
+                : "Save a Poke API key before starting an untimed lock, so Muzzle can send the unlock key to Poke."
             return
         }
         let domain = domainInput
