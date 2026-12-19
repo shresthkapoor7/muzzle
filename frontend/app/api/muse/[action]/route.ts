@@ -1,4 +1,4 @@
-import { approve, limit, pair, register, RelayError, status, sync } from "@/lib/muse/relay";
+import { approve, limit, linkOf, pair, register, RelayError, status, sync } from "@/lib/muse/relay";
 import { configuredStore, type Store } from "@/lib/muse/store";
 
 const MAX_BODY_LENGTH = 8192;
@@ -28,16 +28,27 @@ async function readJSON(request: Request): Promise<unknown> {
   }
 }
 
+const clientOf = (request: Request) =>
+  request.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "unknown";
+
+// Requests without a well-formed credential share their address's budget.
+const caller = (request: Request, authorization: string | null) =>
+  linkOf(authorization) ?? `address:${clientOf(request)}`;
+
 export async function GET(request: Request, { params }: RouteContext<"/api/muse/[action]">) {
   const { action } = await params;
   if (action !== "status") return reply({ error: "Not found." }, 404);
-  return respond((store) => status(store, request.headers.get("authorization")));
+  const authorization = request.headers.get("authorization");
+  return respond(async (store) => {
+    await limit(store, "status", caller(request, authorization), 120, 3600);
+    return status(store, authorization);
+  });
 }
 
 export async function POST(request: Request, { params }: RouteContext<"/api/muse/[action]">) {
   const { action } = await params;
   const authorization = request.headers.get("authorization");
-  const client = request.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "unknown";
+  const client = clientOf(request);
   return respond(async (store) => {
     switch (action) {
       case "register":
@@ -48,10 +59,14 @@ export async function POST(request: Request, { params }: RouteContext<"/api/muse
         await limit(store, "pair", client, 20, 600);
         return pair(store, await readJSON(request));
       case "sync":
+        // The Mac checks in every 15 seconds and after each change, so allow well above that.
+        await limit(store, "sync", caller(request, authorization), 30, 60);
         return sync(store, authorization, await readJSON(request));
       case "approve-bypass":
+        await limit(store, "approve", caller(request, authorization), 30, 3600);
         return approve(store, authorization, "extra_bypass", await readJSON(request));
       case "end-session":
+        await limit(store, "approve", caller(request, authorization), 30, 3600);
         return approve(store, authorization, "end_session", await readJSON(request));
       default:
         throw new RelayError(404, "Not found.");

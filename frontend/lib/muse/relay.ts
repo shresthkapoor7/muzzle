@@ -141,6 +141,11 @@ export async function sync(store: Store, authorization: string | null, body: unk
   return { approvals: pending.filter((item) => !isFinished(item)).map(({ approval }) => approval) };
 }
 
+/** Counts each link's requests together, so one link cannot exhaust shared capacity. */
+export function linkOf(authorization: string | null) {
+  return /^Bearer ([0-9a-f-]{36})\./.exec(authorization ?? "")?.[1] ?? null;
+}
+
 export async function limit(store: Store, name: string, client: string, maximum: number, windowSeconds: number) {
   if ((await store.count(`muse:limit:${name}:${hash(client)}`, windowSeconds)) > maximum) {
     throw new RelayError(429, "Too many attempts. Try again later.");

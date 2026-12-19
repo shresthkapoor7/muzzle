@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { approve, limit, pair, register, RelayError, status, sync } from "./relay.ts";
+import { approve, limit, linkOf, pair, register, RelayError, status, sync } from "./relay.ts";
 import { MemoryStore } from "./store.ts";
 
 const session = {
@@ -102,4 +102,12 @@ test("an approval names the session Muse checked and refuses a newer one", async
   await sync(store, device, { session: next, applied: [] });
   await assert.rejects(approve(store, muse, "end_session", checked), fails(409));
   assert.deepEqual((await sync(store, device, { session: next, applied: [] })).approvals, []);
+});
+
+test("limits are counted per link, whatever the secret", async () => {
+  const { muse, device } = await linked();
+  assert.equal(linkOf(muse), linkOf(device));
+  assert.match(linkOf(muse) ?? "", /^[0-9a-f-]{36}$/);
+  assert.equal(linkOf("Bearer nonsense"), null);
+  assert.equal(linkOf(null), null);
 });
