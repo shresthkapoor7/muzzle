@@ -45,9 +45,9 @@ The original allowance renews every 24 hours from session creation. Missed days 
 
 ## Muse
 
-Muse can decide instead of Poke. In the Muzzle window, open **Muse**, copy the message and send it to Muse, then enter the pairing code Muse returns. The code works once, expires in 15 minutes, and cannot unlock anything. Linking selects Muse for future sessions; the choice and link cannot change during a session.
+Muse can decide instead of Poke. In the Muzzle window, open **Muse**, copy the message and send it to Muse, then enter the pairing code Muse returns. The code works once, expires in 15 minutes, and cannot unlock anything. Linking selects Muse for future sessions; the choice and link cannot change during a session. Muse keeps a separate credential for each Mac. Before a Muse session starts, the service confirms the link with the relay: an expired link must be paired again, and an untimed session will not start while the relay is unreachable.
 
-Muse registers with the relay in `frontend/` and keeps its own credential. During a Muse session the service checks the relay about every 15 seconds and applies approvals for one extra bypass or, in untimed sessions, for ending protection. No key or code is involved, and nothing connects to your Mac. Timed sessions still cannot be ended early. Each approval applies only to the session it was given for, and only once.
+Muse registers with the relay in `frontend/` and keeps its own credential. During a Muse session the service checks the relay about every 15 seconds and applies approvals for one extra bypass or, in untimed sessions, for ending protection. No key or code is involved, and nothing connects to your Mac. Timed sessions still cannot be ended early. Muse names the session it checked when approving, so an approval can apply only to that session, and only once.
 
 The relay stores session times, bypass counts and history, and your optional work note, never your websites. Enforcement does not depend on it: if it is unreachable, protection continues and approvals wait. An untimed Muse session cannot be ended without the relay except through administrator recovery. Anyone holding Muse's credential, or controlling the relay, can approve unlocks.
 
