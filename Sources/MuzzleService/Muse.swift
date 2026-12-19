@@ -20,6 +20,9 @@ public enum MuseLink {
 
 /// What the service tells the relay. It never contains websites, keys or tokens.
 public struct MuseReport: Encodable, Sendable {
+    /// Tells the relay there is no session, which also refreshes the link's expiry.
+    public static let noSession = MuseReport(session: nil, applied: [])
+
     public struct Session: Encodable, Sendable {
         public let id: String
         public let kind: String

@@ -5,6 +5,9 @@ public struct ProtectedState: Codable {
     var session: ProtectedSession?
     var needsApply = false
     var museToken: String?
+    /// The link still owed a final "no session" report after its Muse session ended.
+    /// Kept apart from museToken so unlinking, re-pairing or a Poke session cannot skip it.
+    var museClearToken: String?
     public init() {}
 }
 
@@ -105,6 +108,7 @@ public final class SessionEngine {
             }
         }
         if changed {
+            noteMuseSessionEnding(&updated)
             updated.needsApply = true
             do {
                 try persist(updated)
@@ -253,17 +257,44 @@ public final class SessionEngine {
         museError = nil
     }
 
-    /// Nil while unlinked or while Poke, not Muse, decides for the active session.
+    private func noteMuseSessionEnding(_ updated: inout ProtectedState) {
+        guard let ended = state.session, ended.approver == .muse, updated.session?.id != ended.id,
+              let token = state.museToken else { return }
+        updated.museClearToken = token
+    }
+
+    /// The link used by the next relay check-in. Nil when there is nothing to report:
+    /// no Muse session is active and no ended one still needs clearing.
     public func museReport() -> (token: String, report: MuseReport)? {
-        guard let token = state.museToken else { return nil }
-        guard let session = state.session else { return (token, MuseReport(session: nil, applied: [])) }
-        guard session.approver == .muse else { return nil }
+        let active = state.session.flatMap { $0.approver == .muse ? $0 : nil }
+        // Reporting a new session on the same link also replaces the ended one.
+        if let owed = state.museClearToken, active == nil || owed != state.museToken {
+            return (owed, MuseReport(session: nil, applied: []))
+        }
+        guard let token = state.museToken, let session = active else { return nil }
         return (token, MuseReport(session: MuseReport.Session(
             id: session.id.uuidString.lowercased(), kind: session.endsAt == nil ? "untimed" : "timed",
             startedAt: session.startedAt, endsAt: session.endsAt, bypassEndsAt: session.bypassEndsAt,
             bypassesRemaining: session.remaining, bypassesPerDay: session.dailyLimit,
             bypassesRenewAt: session.renewsAt, bypassHistory: session.bypassHistory ?? [],
             workingOn: session.workingOn), applied: session.appliedApprovals ?? []))
+    }
+
+    /// Call after the relay accepts a report, or refuses the link outright.
+    public func museReported(token: String, now: Date = Date()) throws {
+        guard state.museClearToken == token else { return }
+        var updated = state; updated.museClearToken = nil
+        try commit(updated, applyRules: false, now: now)
+    }
+
+    /// The token the relay must recognise before a Muse session starts.
+    public var museLinkToken: String? { state.museToken }
+
+    /// The relay rejects links that expired or were removed; only re-pairing helps then.
+    public func forgetMuseLink(token: String, now: Date = Date()) throws {
+        guard state.session == nil, state.museToken == token else { return }
+        var updated = state; updated.museToken = nil
+        try commit(updated, applyRules: false, now: now)
     }
 
     /// The relay repeats approvals until they are reported as applied, so each
@@ -317,6 +348,7 @@ public final class SessionEngine {
 
     private func commit(_ updated: ProtectedState, applyRules: Bool, now: Date) throws {
         var updated = updated
+        noteMuseSessionEnding(&updated)
         updated.needsApply = updated.needsApply || applyRules
         try persist(updated)
         state = updated

@@ -7,6 +7,15 @@ enum MuseRelay {
     private struct Sync: Decodable { let approvals: [MuseApproval] }
     private struct Failure: Decodable { let error: String }
 
+    /// A response from the relay itself, as opposed to no response at all.
+    struct Rejected: LocalizedError {
+        let status: Int
+        let message: String
+        var errorDescription: String? { message }
+        /// The link expired or was removed, so only pairing again helps.
+        var isUnknownLink: Bool { status == 401 }
+    }
+
     static func pair(code: String, completion: @escaping @Sendable (Result<String, Error>) -> Void) {
         do {
             let body = try JSONEncoder().encode(["code": code])
@@ -43,7 +52,7 @@ enum MuseRelay {
         }
         guard status == 200 else {
             let message = (try? JSONDecoder().decode(Failure.self, from: data))?.error
-            throw ServiceFailure(message.map { String($0.prefix(200)) } ?? "The Muse relay is unavailable.")
+            throw Rejected(status: status, message: message.map { String($0.prefix(200)) } ?? "The Muse relay is unavailable.")
         }
         guard let value = try? JSONDecoder().decode(T.self, from: data) else {
             throw ServiceFailure("The Muse relay returned an invalid response.")

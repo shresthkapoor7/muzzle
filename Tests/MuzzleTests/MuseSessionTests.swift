@@ -67,6 +67,50 @@ final class MuseSessionTests: XCTestCase {
         XCTAssertTrue(service.snapshot().isMuseLinked)
     }
 
+    func testEndedSessionIsClearedEvenAfterAPokeSessionStarts() throws {
+        let service = try makeService(minutes: 1)
+        service.tick(now: now.addingTimeInterval(61))
+        _ = try service.handle(.add(domain: "example.com", minutes: nil, allowance: 0), now: now.addingTimeInterval(62))
+        let owed = try XCTUnwrap(service.museReport())
+        XCTAssertEqual(owed.token, "private-token")
+        XCTAssertNil(owed.report.session)
+        try service.museReported(token: "private-token", now: now)
+        XCTAssertNil(service.museReport(), "Poke decides, so nothing more goes to the relay")
+    }
+
+    func testEndedSessionIsClearedWithItsOwnLinkAfterRepairing() throws {
+        let service = try makeService()
+        try service.applyMuseApprovals([try approval("end_session", service)], now: now)
+        _ = try service.handle(.unlinkMuse, now: now)
+        try service.linkMuse(token: "new-token", now: now)
+        _ = try service.handle(.add(domain: "example.com", minutes: nil, allowance: 0, approver: .muse), now: now)
+        XCTAssertEqual(service.museReport()?.token, "private-token")
+        XCTAssertNil(service.museReport()?.report.session)
+        let restarted = SessionEngine(state: saved, persist: { _ in }, apply: { _ in })
+        XCTAssertEqual(restarted.museReport()?.token, "private-token", "The debt survives a restart")
+        try service.museReported(token: "private-token", now: now)
+        XCTAssertEqual(service.museReport()?.token, "new-token")
+        XCTAssertNotNil(service.museReport()?.report.session)
+    }
+
+    func testIdleLinkReportsNothingOnceCleared() throws {
+        let service = try makeService()
+        try service.applyMuseApprovals([try approval("end_session", service)], now: now)
+        try service.museReported(token: "other-token", now: now)
+        XCTAssertNotNil(service.museReport(), "Only the owed link's report clears the debt")
+        try service.museReported(token: "private-token", now: now)
+        XCTAssertNil(service.museReport())
+    }
+
+    func testExpiredLinkIsForgottenOnlyWhileIdle() throws {
+        let service = try makeService()
+        try service.forgetMuseLink(token: "private-token", now: now)
+        XCTAssertTrue(service.snapshot().isMuseLinked)
+        try service.applyMuseApprovals([try approval("end_session", service)], now: now)
+        try service.forgetMuseLink(token: "private-token", now: now)
+        XCTAssertFalse(service.snapshot().isMuseLinked)
+    }
+
     func testWorkNoteForAnEndedSessionIsNotSavedToTheNextOne() throws {
         let service = try makeService()
         let first = try XCTUnwrap(service.snapshot().sessionID)
