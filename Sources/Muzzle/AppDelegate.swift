@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItemController: StatusItemController?
     private var managementWindowController: ManagementWindowController?
     private var workContextAlert: NSAlert?
+    private var workContextSessionID: UUID?
     private var unlockKey: String = ""
     private var bypassRequest: BypassRequest?
     private var isRequestingBypass = false
@@ -412,7 +413,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func requestWorkContextForPokeDelivery(promptOnly: Bool = false) {
-        guard workContextAlert == nil else { return }
+        if let open = workContextAlert {
+            // A prompt left open from an ended session must not block, or answer for, this one.
+            guard workContextSessionID != blocker.sessionID else { return }
+            dismissWorkContextPrompt(open)
+            DispatchQueue.main.async { [weak self] in self?.requestWorkContextForPokeDelivery(promptOnly: promptOnly) }
+            return
+        }
+        let sessionID = blocker.sessionID
+        workContextSessionID = sessionID
 
         let alert = NSAlert()
         alert.icon = MuzzleIcon.alertImage()
@@ -438,9 +447,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let complete: () -> Void = { [weak self] in
             let workingOn = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             self?.workContextAlert = nil
-            guard let self else { return }
+            self?.workContextSessionID = nil
+            // Answers for a session that has since ended are dropped.
+            guard let self, self.blocker.sessionID == sessionID, !self.blocker.blockedDomains.isEmpty else { return }
             if self.blocker.sessionApprover == .muse {
-                if !workingOn.isEmpty { self.performServiceDelivery(.setWorkContext(workingOn)) }
+                if !workingOn.isEmpty { self.performServiceDelivery(.setWorkContext(workingOn, session: sessionID)) }
             } else {
                 self.deliverUnlockKeyToPoke(workingOn: workingOn.isEmpty ? nil : workingOn)
             }
@@ -466,6 +477,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             alert.beginSheetModal(for: window) { _ in complete() }
+        }
+    }
+
+    private func dismissWorkContextPrompt(_ alert: NSAlert) {
+        if let parent = alert.window.sheetParent {
+            parent.endSheet(alert.window, returnCode: .abort)
+        } else if NSApp.modalWindow == alert.window {
+            NSApp.abortModal()
         }
     }
 

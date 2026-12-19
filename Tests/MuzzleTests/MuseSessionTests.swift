@@ -67,9 +67,18 @@ final class MuseSessionTests: XCTestCase {
         XCTAssertTrue(service.snapshot().isMuseLinked)
     }
 
+    func testWorkNoteForAnEndedSessionIsNotSavedToTheNextOne() throws {
+        let service = try makeService()
+        let first = try XCTUnwrap(service.snapshot().sessionID)
+        try service.applyMuseApprovals([try approval("end_session", service)], now: now)
+        _ = try service.handle(.add(domain: "example.com", minutes: nil, allowance: 0, approver: .muse), now: now)
+        XCTAssertThrowsError(try service.handle(.setWorkContext("Old note", session: first), now: now))
+        XCTAssertNil(service.museReport()?.report.session?.workingOn)
+    }
+
     func testReportCarriesHistoryAndContextButNoWebsitesOrSecrets() throws {
         let service = try makeService(allowance: 1)
-        _ = try service.handle(.setWorkContext("Essay"), now: now)
+        _ = try service.handle(.setWorkContext("Essay", session: try XCTUnwrap(service.snapshot().sessionID)), now: now)
         _ = try service.handle(.bypass(minutes: 1), now: now)
         let report = try XCTUnwrap(service.museReport())
         let json = String(decoding: try report.report.encoded(), as: UTF8.self)

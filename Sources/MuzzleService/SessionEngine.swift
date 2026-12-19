@@ -222,8 +222,10 @@ public final class SessionEngine {
             session.extraDelivered = false
             var updated = state; updated.session = session
             try commit(updated, applyRules: false, now: now)
-        case .setWorkContext(let context):
-            guard var session = state.session else { throw ServiceFailure("No protection session is active.") }
+        case let .setWorkContext(context, sessionID):
+            guard var session = state.session, session.id == sessionID else {
+                throw ServiceFailure("That session has ended, so the note was not saved.")
+            }
             guard context.utf8.count <= 500 else { throw ServiceFailure("Work context is too long.") }
             session.workingOn = context.isEmpty ? nil : context
             var updated = state; updated.session = session

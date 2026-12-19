@@ -22,7 +22,8 @@ public enum ServiceCommand: Codable, Sendable {
     case retry
     case pairMuse(code: String)
     case unlinkMuse
-    case setWorkContext(String)
+    /// Names its session, so a note typed for one session never lands on the next.
+    case setWorkContext(String, session: UUID)
 }
 
 public struct ServiceRequest: Codable, Sendable {
