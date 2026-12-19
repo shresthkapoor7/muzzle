@@ -2,6 +2,9 @@
 
 Marketing site for Muzzle, built with Next.js (App Router) and TypeScript.
 
+Requires Node.js 22.18 or later (see `.nvmrc`): `npm test` runs the TypeScript
+tests directly, which older versions cannot do.
+
 ```sh
 npm install
 npm run dev     # http://localhost:3000
