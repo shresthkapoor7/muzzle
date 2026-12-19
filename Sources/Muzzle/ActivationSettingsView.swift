@@ -34,15 +34,14 @@ struct ActivationSettingsView: View {
                     if preferences.settings.controlClickEnabled {
                         ActivationSessionFields(session: $preferences.settings.controlClickSession)
                     }
-                    Text("Starts protection for your saved websites. An active session stays unchanged. Indefinite sessions require a Poke API key.")
+                    Text("Starts protection for your saved websites. An active session stays unchanged. Indefinite sessions require Poke or Muse.")
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
         .padding(16)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .managementCard()
     }
 }
 

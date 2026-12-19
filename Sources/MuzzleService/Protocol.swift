@@ -7,19 +7,23 @@ public enum ServicePaths {
     public static let plist = "/Library/LaunchDaemons/local.muzzle.helper.plist"
     public static let socketDirectory = "/var/run/local.muzzle"
     public static let socket = socketDirectory + "/control.sock"
-    public static let protocolVersion = 1
+    public static let protocolVersion = 2
 }
 
 /// No command accepts shell text, file paths, arbitrary state, or a free allowance grant.
 public enum ServiceCommand: Codable, Sendable {
     case status
-    case add(domain: String, minutes: Int?, allowance: Int)
+    case add(domain: String, minutes: Int?, allowance: Int, approver: Approver = .poke)
     case bypass(minutes: Int)
     case end(code: String)
     case deliverKey(token: String, context: String?)
     case requestExtra(token: String)
     case redeemExtra(code: String)
     case retry
+    case pairMuse(code: String)
+    case unlinkMuse
+    /// Names its session, so a note typed for one session never lands on the next.
+    case setWorkContext(String, session: UUID)
 }
 
 public struct ServiceRequest: Codable, Sendable {
@@ -43,6 +47,9 @@ public struct ServiceSnapshot: Codable, Sendable {
     public var renewsAt: Date?
     public var isEnforced = false
     public var error: String?
+    public var approver = Approver.poke
+    public var isMuseLinked = false
+    public var museError: String?
     public init() {}
 }
 
