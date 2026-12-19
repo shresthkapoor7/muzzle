@@ -28,10 +28,15 @@ Check the session, including remaining bypasses and when past ones started:
    curl ${API}/status -H "Authorization: Bearer CREDENTIAL"
 
 Approve one extra bypass (a short break that the person then starts in Muzzle):
-   curl -X POST ${API}/approve-bypass -H "Authorization: Bearer CREDENTIAL"
+   curl -X POST ${API}/approve-bypass -H "Authorization: Bearer CREDENTIAL" \\
+     -H "Content-Type: application/json" -d '{"session_id":"SESSION_ID"}'
 
 End an untimed session completely:
-   curl -X POST ${API}/end-session -H "Authorization: Bearer CREDENTIAL"
+   curl -X POST ${API}/end-session -H "Authorization: Bearer CREDENTIAL" \\
+     -H "Content-Type: application/json" -d '{"session_id":"SESSION_ID"}'
+
+SESSION_ID is "session.id" from the status you checked. If the session has
+changed since then, the request is refused: check the status again first.
 
 ## Deciding
 

@@ -95,10 +95,16 @@ export async function status(store: Store, authorization: string | null) {
   };
 }
 
-export async function approve(store: Store, authorization: string | null, action: ApprovalAction) {
+export async function approve(store: Store, authorization: string | null, action: ApprovalAction, body: unknown) {
   const { key, link } = await authenticate(store, authorization, "muse");
+  const inspected = isRecord(body) && typeof body.session_id === "string" ? body.session_id : "";
+  if (!inspected) throw new RelayError(400, "Send the session_id from the status you checked.");
   const session = parse<Session>(link.session);
   if (!session) throw new RelayError(409, "No protection session is active.");
+  // Never apply a decision made about one session to a newer one.
+  if (session.id !== inspected) {
+    throw new RelayError(409, "The session has changed since you checked. Check the status again.");
+  }
   if (action === "end_session" && session.kind === "timed") {
     throw new RelayError(409, "Timed sessions end on their own and cannot be ended early.");
   }

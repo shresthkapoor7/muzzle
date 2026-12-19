@@ -50,9 +50,9 @@ export async function POST(request: Request, { params }: RouteContext<"/api/muse
       case "sync":
         return sync(store, authorization, await readJSON(request));
       case "approve-bypass":
-        return approve(store, authorization, "extra_bypass");
+        return approve(store, authorization, "extra_bypass", await readJSON(request));
       case "end-session":
-        return approve(store, authorization, "end_session");
+        return approve(store, authorization, "end_session", await readJSON(request));
       default:
         throw new RelayError(404, "Not found.");
     }
