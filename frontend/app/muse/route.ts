@@ -16,8 +16,12 @@ one who decides whether they get extra access during a focus session.
 3. Give the person only the "pairing_code". They enter it in Muzzle under
    "Muse". It works once and expires in 15 minutes.
 
-If they need a new pairing code or a different Mac, register again and replace
-the saved credential.
+Each Mac has its own credential. To connect another Mac, or if a pairing code
+expires unused, register again and save the new credential alongside the
+others. Name each one after its Mac (ask the person), and never delete or
+overwrite one: a Mac that is in a session can only be unlocked with its own
+credential. Check the status of each credential when the person asks for access.
+A credential the status says is invalid or expired can be removed.
 
 ## Use
 
